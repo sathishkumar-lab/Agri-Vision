@@ -13,10 +13,7 @@ import {
   ArrowRight,
   AlertCircle,
   Wheat,
-  Briefcase,
-  Sparkles,
-  Building2,
-  CheckCircle2,
+  KeyRound,
 } from "lucide-react";
 
 export default function OfficerLoginPage() {
@@ -38,7 +35,7 @@ export default function OfficerLoginPage() {
 
     try {
       const res = await loginOfficer({ identifier: identifier.trim(), password });
-      setStoredOfficer(res.officer);
+      setStoredOfficer(res.officer, res.access_token);
       router.push("/officer/dashboard");
     } catch (err: any) {
       setError(err.message || "Invalid Officer ID / Badge Number or password.");
@@ -47,7 +44,7 @@ export default function OfficerLoginPage() {
     }
   };
 
-  const handleQuickDemo = (demoId: string, demoPass: string) => {
+  const handleQuickFill = (demoId: string, demoPass: string) => {
     setIdentifier(demoId);
     setPassword(demoPass);
     setError(null);
@@ -73,8 +70,8 @@ export default function OfficerLoginPage() {
 
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#1a382b] text-[#d4af37] shadow-lg border border-[#2d5241] mb-1">
-            <Award className="w-7 h-7" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl overflow-hidden shadow-lg border border-amber-900/20 mb-1">
+            <img src="/logo-brand.png" alt="Agri-Vision" className="w-full h-full object-cover" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a382b] font-mono tracking-tight">
             Field Officer Login
@@ -126,38 +123,38 @@ export default function OfficerLoginPage() {
               </div>
             </div>
 
-            {/* Quick Demo Pre-Fill */}
+            {/* Default Field Officer Quick Login */}
             <div className="p-3 bg-amber-50/80 border border-amber-200/80 rounded-xl space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-amber-950 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-[#d4af37]" /> Demo Officer Credentials
+                <span className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[#b89528]" /> Default Officer Access
                 </span>
-                <span className="text-[10px] text-amber-800 font-medium">Click to prefill</span>
+                <span className="text-[10px] text-amber-800 font-medium">Click to fill</span>
               </div>
               <div className="grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => handleQuickDemo("OFFICER-409", "officer123")}
+                  onClick={() => handleQuickFill("OFFICER-409", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
                   <span className="font-semibold">🛡️ Adjuster J. Smith (#409)</span>
-                  <span className="text-[10px] text-amber-700">Senior Claims Adjuster</span>
+                  <span className="text-[10px] font-mono text-amber-800">OFFICER-409 / officer123</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleQuickDemo("#108", "officer123")}
+                  onClick={() => handleQuickFill("#108", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
                   <span className="font-semibold">🔬 Dr. Priya Sharma (#108)</span>
-                  <span className="text-[10px] text-amber-700">Field Agronomist</span>
+                  <span className="text-[10px] font-mono text-amber-800">#108 / officer123</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleQuickDemo("#722", "officer123")}
+                  onClick={() => handleQuickFill("#722", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
                   <span className="font-semibold">📋 Inspector R. Kumar (#722)</span>
-                  <span className="text-[10px] text-amber-700">Northern Zone Risk</span>
+                  <span className="text-[10px] font-mono text-amber-800">#722 / officer123</span>
                 </button>
               </div>
             </div>

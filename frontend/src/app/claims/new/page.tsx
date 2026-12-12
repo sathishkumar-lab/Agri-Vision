@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import MapView from "@/components/MapView";
 import ImageComparisonSlider from "@/components/ImageComparisonSlider";
+import ImageCaptureGuidelines from "@/components/ui/ImageCaptureGuidelines";
 import {
   predictDiseaseMultiple,
   predictDamageMultiple,
@@ -39,9 +40,9 @@ export default function NewClaimWizardPage() {
   const [step, setStep] = useState(1);
 
   // Step 1: Claim & Farmer Info
-  const [farmerName, setFarmerName] = useState("Sathish Kumar");
-  const [farmerId, setFarmerId] = useState("FARM-2026-881");
-  const [claimNotes, setClaimNotes] = useState("Foliar disease and heavy hail damage observed across wheat parcel.");
+  const [farmerName, setFarmerName] = useState("");
+  const [farmerId, setFarmerId] = useState("");
+  const [claimNotes, setClaimNotes] = useState("");
 
   // Linked Farmer & Farm metadata
   const [dbFarmerId, setDbFarmerId] = useState<string | null>(null);
@@ -51,11 +52,11 @@ export default function NewClaimWizardPage() {
   const [myFarms, setMyFarms] = useState<Farm[]>([]);
   const [selectedFarmId, setSelectedFarmId] = useState<string>("");
 
-  // Step 2: Farm Details (Null by default if not set, user can edit)
-  const [farmName, setFarmName] = useState("Green Canopy Wheat Farm #4");
+  // Step 2: Farm Details
+  const [farmName, setFarmName] = useState("");
   const [cropVariety, setCropVariety] = useState("Durum Wheat (HD-2967)");
-  const [farmLatInput, setFarmLatInput] = useState<string>("31.5204");
-  const [farmLonInput, setFarmLonInput] = useState<string>("74.3587");
+  const [farmLatInput, setFarmLatInput] = useState<string>("");
+  const [farmLonInput, setFarmLonInput] = useState<string>("");
 
   useEffect(() => {
     const stored = getStoredFarmer();
@@ -102,11 +103,21 @@ export default function NewClaimWizardPage() {
 
   const handleProceedToStep2 = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
+    if (!farmerName.trim() || !farmerId.trim()) {
+      setStep1Error("Please enter both the Policyholder Full Name and Farmer / Policy ID.");
+      return;
+    }
+    setStep1Error(null);
     setStep(2);
   };
 
   const handleProceedToStep3 = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
+    if (!farmName.trim() || !cropVariety.trim()) {
+      setStep2Error("Please enter the Registered Farm Name and Crop Variety.");
+      return;
+    }
+    setStep2Error(null);
     setStep(3);
   };
 
@@ -336,6 +347,8 @@ export default function NewClaimWizardPage() {
           total_healthy_crop_pixels: damageResult.overall_damage_analysis?.total_healthy_crop_pixels,
           total_damaged_crop_pixels: damageResult.overall_damage_analysis?.total_damaged_crop_pixels,
           total_crop_pixels: damageResult.overall_damage_analysis?.total_crop_pixels,
+          total_image_pixels: damageResult.overall_damage_analysis?.total_image_pixels,
+          capture_quality: damageResult.overall_damage_analysis?.capture_quality,
           individual_results: damageResult.individual_results,
         } : {},
         close_up_images: closeUpFiles.map((f) => ({ filename: f.name, size: f.size })),
@@ -419,7 +432,18 @@ export default function NewClaimWizardPage() {
       {/* STEP 1: FARMER & CLAIM DETAILS */}
       {step === 1 && (
         <div className="card-agri p-8 space-y-6">
-          <h2 className="text-xl font-bold text-[#1a382b] border-b border-gray-200 pb-3">Step 1: Farmer & Claim Details</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-200 pb-3">
+            <h2 className="text-xl font-bold text-[#1a382b]">Step 1: Policyholder &amp; Claim Details</h2>
+            {!dbFarmerId && (
+              <Link
+                href="/farmer/login"
+                className="text-xs font-bold text-[#2e7d32] hover:underline flex items-center gap-1"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Sign in as Farmer to auto-fill registered plots →</span>
+              </Link>
+            )}
+          </div>
           
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
@@ -431,7 +455,7 @@ export default function NewClaimWizardPage() {
                 value={farmerName}
                 onChange={(e) => setFarmerName(e.target.value)}
                 className="input-agri"
-                placeholder="e.g. Sathish Kumar"
+                placeholder="e.g. Ramesh Kumar"
                 required
               />
             </div>
@@ -767,6 +791,8 @@ export default function NewClaimWizardPage() {
             </p>
           </div>
 
+          <ImageCaptureGuidelines variant="closeup" />
+
           {/* Upload Dropzone */}
           <div className="border-2 border-dashed border-gray-300 hover:border-[#2e7d32] bg-[#f8faf7] hover:bg-emerald-50/40 transition rounded-xl p-8 text-center cursor-pointer relative">
             <input
@@ -921,6 +947,8 @@ export default function NewClaimWizardPage() {
             </p>
           </div>
 
+          <ImageCaptureGuidelines variant="field" />
+
           {/* Upload Dropzone */}
           <div className="border-2 border-dashed border-gray-300 hover:border-red-600 bg-[#fffbfb] hover:bg-red-50/30 transition rounded-xl p-8 text-center cursor-pointer relative">
             <input
@@ -1011,6 +1039,22 @@ export default function NewClaimWizardPage() {
               Field Damage Ratio: {damageResult.overall_damage_analysis?.overall_damage_percentage}%
             </span>
           </div>
+
+          {(damageResult.overall_damage_analysis?.capture_quality?.warning ||
+            damageResult.individual_results?.[selectedDamageIdx]?.capture_quality?.warning) && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block text-[11px] uppercase tracking-wider text-amber-900">
+                  Capture Angle / Soil Exposure Warning
+                </strong>
+                <span>
+                  {damageResult.individual_results?.[selectedDamageIdx]?.capture_quality?.warning ||
+                    damageResult.overall_damage_analysis?.capture_quality?.warning}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Selector pills for individual field images */}
           {damageResult.individual_results && damageResult.individual_results.length > 0 && (

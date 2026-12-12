@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Wheat, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 
 export default function Footer() {
   return (
@@ -8,25 +8,22 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
           {/* Brand Column */}
           <div className="space-y-3">
-            <div className="flex items-center space-x-2.5">
+            <div>
               <img
-                src="/logo-circle.png"
-                alt="Agri-Vision Logo"
-                className="h-9 w-9 object-contain shrink-0 drop-shadow rounded-full"
+                src="/logo-wordmark.png"
+                alt="AgriVision — Crop Image Analytics"
+                className="h-10 w-auto object-contain shrink-0"
               />
-              <span className="text-base font-bold text-white tracking-tight font-mono">
-                AGRI<span className="text-[#d4af37]">_VISION</span>
-              </span>
             </div>
             <p className="text-xs leading-relaxed text-emerald-200/60">
-              Institutional crop analytics and crop insurance claim verification engine.
+              Enterprise agricultural insurance analytics, automated loss quantification, and geospatial claim auditing platform.
             </p>
           </div>
 
           {/* Quick Workflows */}
           <div>
             <h4 className="text-xs font-bold text-[#d4af37] uppercase tracking-wider mb-3">
-              Workflows
+              Operations
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
@@ -36,17 +33,17 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/dashboard" className="hover:text-white transition">
-                  Claims Analytics Dashboard
+                  Executive Portfolio Overview
                 </Link>
               </li>
               <li>
-                <Link href="/claims" className="hover:text-white transition">
-                  Policyholder Records Directory
+                <Link href="/officer/dashboard" className="hover:text-white transition">
+                  Adjuster Triage Console
                 </Link>
               </li>
               <li>
                 <Link href="/field-intelligence" className="hover:text-white transition">
-                  Field Maps Overview
+                  Field GIS Geofence Maps
                 </Link>
               </li>
             </ul>
@@ -55,7 +52,7 @@ export default function Footer() {
           {/* Model Audits */}
           <div>
             <h4 className="text-xs font-bold text-[#d4af37] uppercase tracking-wider mb-3">
-              Model Diagnostics
+              AI Workbench
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
@@ -84,7 +81,7 @@ export default function Footer() {
           {/* Safeguard Banner */}
           <div>
             <h4 className="text-xs font-bold text-[#d4af37] uppercase tracking-wider mb-3">
-              Human-in-the-Loop Safeguard
+              Human-in-the-Loop Governance
             </h4>
             <div className="p-3 rounded-lg bg-[#183327] border border-[#26523e] text-xs text-emerald-100/80 space-y-1">
               <div className="flex items-center space-x-1.5 text-[#d4af37] font-semibold text-[11px]">
@@ -92,7 +89,7 @@ export default function Footer() {
                 <span>Decision Support Evidence Only</span>
               </div>
               <p className="text-[11px] leading-relaxed text-emerald-200/70">
-                All AI model predictions provide decision support. Final claim approval or rejection is executed by authorized insurance personnel.
+                AI neural assessments assist claim underwriting. Final indemnity approval or rejection requires authenticated officer sign-off.
               </p>
             </div>
           </div>
@@ -100,11 +97,12 @@ export default function Footer() {
 
         {/* Bottom Metadata */}
         <div className="pt-6 border-t border-[#1d3b2e] flex flex-col sm:flex-row items-center justify-between text-[11px] text-emerald-300/60 font-mono">
-          <p>© 2026 Agri-Vision Platform. Decision-support crop insurance technology.</p>
-          <div className="flex space-x-4 mt-2 sm:mt-0">
-            <span>Pixel Accuracy: <strong>92.11%</strong></span>
-            <span>Damage IoU: <strong>66.18%</strong></span>
-            <span>MAE: <strong>6.12 pp</strong></span>
+          <p>© 2026 Agri-Vision Platform. Institutional crop insurance claim verification.</p>
+          <div className="flex flex-wrap gap-4 mt-2 sm:mt-0">
+            <span>Disease Acc: <strong>94.37%</strong></span>
+            <span>Pixel Acc: <strong>92.11%</strong></span>
+            <span>Mean IoU: <strong>81.52%</strong></span>
+            <span>Loss Corr (r): <strong>0.933</strong></span>
           </div>
         </div>
       </div>

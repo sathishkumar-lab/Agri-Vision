@@ -13,6 +13,7 @@ import {
   BarChart2,
 } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
+import ImageCaptureGuidelines from "@/components/ui/ImageCaptureGuidelines";
 
 export default function DiseaseAnalysisStudio() {
   const [mode, setMode] = useState<"single" | "batch">("single");
@@ -154,6 +155,8 @@ export default function DiseaseAnalysisStudio() {
           Disease diagnoses are computed using frozen MobileNetV2 neural weights (<code className="bg-amber-100 px-1 py-0.5 rounded text-amber-900 font-mono">final_wheat_inference_model.keras</code>). Model outputs serve as decision support for claims officers.
         </div>
       </div>
+
+      <ImageCaptureGuidelines variant="closeup" />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Upload Panel */}

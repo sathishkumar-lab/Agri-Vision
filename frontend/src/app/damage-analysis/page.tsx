@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import ImageComparisonSlider from "@/components/ImageComparisonSlider";
+import ImageCaptureGuidelines from "@/components/ui/ImageCaptureGuidelines";
 import { predictDamageSingle, predictDamageMultiple, getResultImageUrl } from "@/lib/api";
 import {
   Upload,
@@ -164,6 +165,8 @@ export default function DamageAnalysisStudio() {
         </div>
       </div>
 
+      <ImageCaptureGuidelines variant="field" />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Upload Controls */}
         <div className="card-agri p-6 space-y-6">
@@ -314,6 +317,24 @@ export default function DamageAnalysisStudio() {
                     maskUrl={getResultImageUrl(maskImgUrl)}
                     overlayUrl={getResultImageUrl(overlayImgUrl)}
                   />
+
+                  {(() => {
+                    const cq = result.is_batch
+                      ? currentPrediction?.capture_quality || result.data?.overall_damage_analysis?.capture_quality
+                      : result.data?.damage_analysis?.capture_quality;
+                    if (!cq?.warning) return null;
+                    return (
+                      <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div>
+                          <strong className="block text-[11px] uppercase tracking-wider text-amber-900">
+                            Capture Angle / Soil Exposure Warning ({cq.background_percentage}% Background)
+                          </strong>
+                          <span>{cq.warning}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Quantitative Metrics Bar */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">

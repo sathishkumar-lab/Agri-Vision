@@ -2,7 +2,49 @@
  * Centralized Agri-Vision Backend API Client
  */
 
+import { getAuthHeaders } from "./auth";
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+export interface ClaimRiskFlag {
+  code: string;
+  severity: "high" | "medium" | "low";
+  label: string;
+  detail: string;
+}
+
+export interface IndemnityEstimate {
+  currency: string;
+  area_acres: number;
+  sum_insured_per_acre: number;
+  total_sum_insured: number;
+  damage_percentage: number;
+  deductible_threshold_pct: number;
+  eligible_for_payout: boolean;
+  estimated_payout: number;
+}
+
+export interface AuditHistoryEntry {
+  timestamp: string;
+  actor: string;
+  role: "farmer" | "officer" | "system";
+  action: string;
+  decision: string;
+  notes?: string;
+  auth_verified?: boolean;
+}
+
+export interface SystemHealth {
+  status: string;
+  service: string;
+  version?: string;
+  persistence_mode?: "postgresql" | "json_fallback";
+  models?: {
+    disease_classifier?: { name: string; ready: boolean };
+    damage_segmenter?: { name: string; ready: boolean };
+  };
+  timestamp?: string;
+}
 
 export interface Claim {
   claim_id: string;
@@ -32,6 +74,9 @@ export interface Claim {
     exif_metadata?: any;
     location_evidence?: any;
     historical_observations?: any;
+    indemnity_estimate?: IndemnityEstimate;
+    risk_flags?: ClaimRiskFlag[];
+    audit_history?: AuditHistoryEntry[];
     evidence_score?: {
       total_score: number;
       max_score: number;
@@ -123,12 +168,16 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
-export async function checkHealth() {
-  const res = await fetchWithTimeout(`${API_BASE_URL}/health`);
+export async function checkHealth(): Promise<SystemHealth> {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/api/health`, {}, 5000);
   if (!res.ok) {
     throw new Error("Agri-Vision API health check failed.");
   }
   return res.json();
+}
+
+export function getClaimsCsvExportUrl(): string {
+  return `${API_BASE_URL}/api/claims/export/csv`;
 }
 
 export async function predictDamageSingle(file: File) {
@@ -193,10 +242,22 @@ export async function predictDiseaseMultiple(files: File[]) {
   return res.json();
 }
 
+export class ApiAuthError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiAuthError";
+    this.status = status;
+  }
+}
+
 export async function createClaim(payload: any) {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...getAuthHeaders(),
+    },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -206,18 +267,30 @@ export async function createClaim(payload: any) {
   return res.json();
 }
 
-export async function getClaims(): Promise<{ total_claims: number; claims: Claim[] }> {
-  const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims`);
+export async function getClaims(): Promise<{ total_claims: number; role?: string; claims: Claim[] }> {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims`, {
+    headers: { ...getAuthHeaders() },
+  });
   if (!res.ok) {
-    throw new Error("Failed to fetch claims list.");
+    const errorData = await res.json().catch(() => ({ detail: "Failed to fetch claims list." }));
+    if (res.status === 401 || res.status === 403) {
+      throw new ApiAuthError(errorData.detail || "Authentication required.", res.status);
+    }
+    throw new Error(errorData.detail || "Failed to fetch claims list.");
   }
   return res.json();
 }
 
 export async function getClaim(claimId: string): Promise<Claim> {
-  const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims/${claimId}`);
+  const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims/${claimId}`, {
+    headers: { ...getAuthHeaders() },
+  });
   if (!res.ok) {
-    throw new Error("Failed to fetch claim details.");
+    const errorData = await res.json().catch(() => ({ detail: "Failed to fetch claim details." }));
+    if (res.status === 401 || res.status === 403) {
+      throw new ApiAuthError(errorData.detail || "Access denied.", res.status);
+    }
+    throw new Error(errorData.detail || "Failed to fetch claim details.");
   }
   return res.json();
 }
@@ -225,7 +298,10 @@ export async function getClaim(claimId: string): Promise<Claim> {
 export async function verifyClaim(claimId: string, review: { officer_name: string; final_decision: string; notes?: string }) {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/claims/${claimId}/verify`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...getAuthHeaders(),
+    },
     body: JSON.stringify(review),
   });
   if (!res.ok) {
@@ -259,7 +335,7 @@ export interface Farm {
   created_at: string;
 }
 
-export async function registerFarmer(payload: any): Promise<{ message: string; farmer: Farmer }> {
+export async function registerFarmer(payload: any): Promise<{ message: string; access_token?: string; farmer: Farmer }> {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/farmers/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -272,7 +348,7 @@ export async function registerFarmer(payload: any): Promise<{ message: string; f
   return res.json();
 }
 
-export async function loginFarmer(payload: { identifier: string; password: string }): Promise<{ message: string; farmer: Farmer }> {
+export async function loginFarmer(payload: { identifier: string; password: string }): Promise<{ message: string; access_token?: string; farmer: Farmer }> {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/farmers/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -306,7 +382,7 @@ export interface FieldOfficer {
   created_at: string;
 }
 
-export async function loginOfficer(payload: { identifier: string; password: string }): Promise<{ message: string; officer: FieldOfficer }> {
+export async function loginOfficer(payload: { identifier: string; password: string }): Promise<{ message: string; access_token?: string; officer: FieldOfficer }> {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/officers/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -335,7 +411,7 @@ export async function getOfficerProfile(identifier: string): Promise<{ officer: 
   return res.json();
 }
 
-export async function registerOfficer(payload: any): Promise<{ message: string; officer: FieldOfficer }> {
+export async function registerOfficer(payload: any): Promise<{ message: string; access_token?: string; officer: FieldOfficer }> {
   const res = await fetchWithTimeout(`${API_BASE_URL}/api/officers/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

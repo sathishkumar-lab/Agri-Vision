@@ -19,25 +19,27 @@ import {
   LogOut,
   ChevronDown,
   User,
-  LogIn,
-  Sparkles,
+  Cpu,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import {
-  getStoredFarmer,
-  getStoredOfficer,
   clearStoredFarmer,
   clearStoredOfficer,
   getActiveSession,
 } from "@/lib/auth";
-import { Farmer, FieldOfficer } from "@/lib/api";
+import { Farmer, FieldOfficer, checkHealth } from "@/lib/api";
 
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authDropdownOpen, setAuthDropdownOpen] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
+  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [persistenceMode, setPersistenceMode] = useState<string>("");
+
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const aiMenuRef = useRef<HTMLDivElement>(null);
 
   const [farmer, setFarmer] = useState<Farmer | null>(null);
   const [officer, setOfficer] = useState<FieldOfficer | null>(null);
@@ -58,17 +60,30 @@ export default function Navbar() {
     window.addEventListener("agri_vision_auth_change", handleAuthChange);
     window.addEventListener("storage", handleAuthChange);
 
+    // Non-blocking live API & ML readiness check
+    checkHealth()
+      .then((res) => {
+        setApiStatus(res?.status === "healthy" ? "online" : "offline");
+        if (res?.persistence_mode) {
+          setPersistenceMode(res.persistence_mode === "postgresql" ? "PostgreSQL" : "JSON Store");
+        }
+      })
+      .catch(() => setApiStatus("offline"));
+
     return () => {
       window.removeEventListener("agri_vision_auth_change", handleAuthChange);
       window.removeEventListener("storage", handleAuthChange);
     };
   }, []);
 
-  // Close dropdown on outside click
+  // Close dropdowns on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setAuthDropdownOpen(false);
+      }
+      if (aiMenuRef.current && !aiMenuRef.current.contains(event.target as Node)) {
+        setAiMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -87,43 +102,69 @@ export default function Navbar() {
     router.push("/officer/login");
   };
 
-  const navLinks = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    ...(officer
-      ? [{ href: "/officer/dashboard", label: "Officer Console", icon: ShieldCheck }]
-      : [{ href: "/farmer/dashboard", label: "Farmer Portal", icon: UserCheck }]),
-    { href: "/claims", label: "Claims", icon: FileText },
-    { href: "/disease-analysis", label: "Disease Studio", icon: Activity },
-    { href: "/damage-analysis", label: "Damage Studio", icon: Layers },
-    { href: "/field-intelligence", label: "Field Maps", icon: MapPin },
-    { href: "/model-performance", label: "Model Audit", icon: Award },
-    { href: "/about", label: "About", icon: Info },
+  const primaryLinks = officer
+    ? [
+        { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+        { href: "/officer/dashboard", label: "Officer Console", icon: ShieldCheck },
+        { href: "/claims", label: "Claims Queue", icon: FileText },
+        { href: "/field-intelligence", label: "GIS Maps", icon: MapPin },
+      ]
+    : farmer
+    ? [
+        { href: "/farmer/dashboard", label: "Farmer Portal", icon: UserCheck },
+        { href: "/claims", label: "My Claims", icon: FileText },
+        { href: "/field-intelligence", label: "My Farm Maps", icon: MapPin },
+      ]
+    : [
+        { href: "/", label: "Home", icon: Wheat },
+        { href: "/login", label: "Portals", icon: UserCheck },
+      ];
+
+  const aiStudioLinks = [
+    {
+      href: "/disease-analysis",
+      label: "Disease Studio",
+      desc: "MobileNetV2 foliar pathology",
+      icon: Activity,
+    },
+    {
+      href: "/damage-analysis",
+      label: "Damage Studio",
+      desc: "Residual U-Net pixel masks",
+      icon: Layers,
+    },
+    {
+      href: "/model-performance",
+      label: "Model Audit",
+      desc: "Frozen benchmark evaluation",
+      icon: Award,
+    },
+    {
+      href: "/about",
+      label: "Methodology",
+      desc: "100-pt PMFBY audit rules",
+      icon: Info,
+    },
   ];
+
+  const isAiMenuActive = aiStudioLinks.some((item) => pathname.startsWith(item.href));
 
   return (
     <header className="sticky top-0 z-[9999] bg-[#1a382b] text-white border-b border-[#2d5241] shadow-sm print:hidden">
       <div className="max-w-[96%] xl:max-w-[95%] 2xl:max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Brand Logo */}
-          <Link href="/dashboard" className="flex items-center space-x-3 group">
+          <Link href="/" className="flex items-center group shrink-0">
             <img
-              src="/logo-circle.png"
-              alt="Agri-Vision Logo"
-              className="h-11 w-11 object-contain shrink-0 group-hover:scale-105 transition-transform duration-200 drop-shadow-md rounded-full"
+              src="/logo-wordmark.png"
+              alt="AgriVision — Crop Image Analytics"
+              className="h-10 sm:h-11 w-auto object-contain shrink-0 group-hover:scale-[1.02] transition-transform duration-200"
             />
-            <div>
-              <span className="text-xl font-bold tracking-tight text-white flex items-center gap-1 font-mono">
-                AGRI<span className="text-[#d4af37]">_VISION</span>
-              </span>
-              <span className="text-[10px] text-emerald-200/70 tracking-wider uppercase block font-medium -mt-1">
-                Crop Claim Verification
-              </span>
-            </div>
           </Link>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center space-x-1">
-            {navLinks.map((link) => {
+          <nav className="hidden lg:flex items-center space-x-1">
+            {primaryLinks.map((link) => {
               const Icon = link.icon;
               const isActive =
                 pathname === link.href ||
@@ -135,7 +176,7 @@ export default function Navbar() {
                   className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
                     isActive
                       ? "bg-[#254d3c] text-[#d4af37] border border-[#d4af37]/30"
-                      : "text-emerald-100/80 hover:text-white hover:bg-[#224738]"
+                      : "text-emerald-100/85 hover:text-white hover:bg-[#224738]"
                   }`}
                 >
                   <Icon
@@ -147,30 +188,101 @@ export default function Navbar() {
                 </Link>
               );
             })}
+
+            {/* AI Workbench Dropdown */}
+            <div className="relative" ref={aiMenuRef}>
+              <button
+                type="button"
+                onClick={() => setAiMenuOpen(!aiMenuOpen)}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                  isAiMenuActive
+                    ? "bg-[#254d3c] text-[#d4af37] border border-[#d4af37]/30"
+                    : "text-emerald-100/85 hover:text-white hover:bg-[#224738]"
+                }`}
+              >
+                <Cpu className={`w-3.5 h-3.5 ${isAiMenuActive ? "text-[#d4af37]" : "text-emerald-300/70"}`} />
+                <span>AI Workbench</span>
+                <ChevronDown className="w-3 h-3 opacity-80" />
+              </button>
+
+              {aiMenuOpen && (
+                <div className="absolute left-0 mt-2 w-64 bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-100 py-1.5 z-[10000]">
+                  <div className="px-3.5 py-1.5 border-b border-gray-100 text-[10px] font-bold text-gray-400 uppercase tracking-wider font-mono">
+                    Diagnostics &amp; Model Governance
+                  </div>
+                  {aiStudioLinks.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname.startsWith(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setAiMenuOpen(false)}
+                        className={`flex items-start gap-2.5 px-3.5 py-2.5 transition-colors ${
+                          active ? "bg-emerald-50 text-[#1a382b]" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 text-[#2e7d32] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="text-xs font-bold text-gray-900">{item.label}</div>
+                          <div className="text-[11px] text-gray-500 leading-tight">{item.desc}</div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
 
-          {/* CTA & User Session Controls */}
-          <div className="flex items-center space-x-3">
+          {/* Status, CTA & User Session Controls */}
+          <div className="flex items-center space-x-2.5">
+            {/* Live API Status Pill */}
+            <div
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#12291f] border border-[#2d5241] text-[10px] font-mono"
+              title={
+                apiStatus === "online"
+                  ? `FastAPI ML Engine Connected (${persistenceMode || "Ready"})`
+                  : "Backend API unreachable"
+              }
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  apiStatus === "online"
+                    ? "bg-emerald-400 animate-pulse"
+                    : apiStatus === "checking"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-red-400"
+                }`}
+              />
+              <span className="text-emerald-100/80">
+                {apiStatus === "online"
+                  ? `AI Online${persistenceMode ? ` • ${persistenceMode}` : ""}`
+                  : apiStatus === "checking"
+                  ? "Connecting..."
+                  : "API Offline"}
+              </span>
+            </div>
+
             {/* New Claim CTA */}
             <Link
               href="/claims/new"
-              className="btn-agri-gold text-xs shadow-sm hover:brightness-105 hidden sm:inline-flex"
+              className="btn-agri-gold text-xs shadow-sm hover:brightness-105 hidden sm:inline-flex py-1.5 px-3.5"
             >
-              <PlusCircle className="w-4 h-4" />
+              <PlusCircle className="w-3.5 h-3.5" />
               <span>New Claim</span>
             </Link>
 
             {/* Separate Login / Active Session Dropdown */}
             <div className="relative" ref={dropdownRef}>
               {officer ? (
-                /* Field Officer Active Pill */
                 <button
                   type="button"
                   onClick={() => setAuthDropdownOpen(!authDropdownOpen)}
                   className="flex items-center gap-2 py-1.5 px-3 rounded-lg bg-[#254d3c] hover:bg-[#2e5c49] border border-[#d4af37]/40 text-xs font-bold text-white transition-all cursor-pointer shadow-xs"
                 >
-                  <div className="w-5 h-5 rounded-full bg-[#d4af37] text-[#12291f] flex items-center justify-center font-mono text-[10px] font-extrabold">
-                    🛡️
+                  <div className="w-5 h-5 rounded-full bg-[#d4af37] text-[#12291f] flex items-center justify-center">
+                    <ShieldCheck className="w-3.5 h-3.5" />
                   </div>
                   <div className="text-left hidden md:block">
                     <span className="block text-white text-[11px] font-bold leading-tight truncate max-w-[120px]">
@@ -183,14 +295,13 @@ export default function Navbar() {
                   <ChevronDown className="w-3.5 h-3.5 text-emerald-300" />
                 </button>
               ) : farmer ? (
-                /* Farmer Active Pill */
                 <button
                   type="button"
                   onClick={() => setAuthDropdownOpen(!authDropdownOpen)}
                   className="flex items-center gap-2 py-1.5 px-3 rounded-lg bg-[#224b38] hover:bg-[#2c5f47] border border-emerald-400/40 text-xs font-bold text-white transition-all cursor-pointer shadow-xs"
                 >
-                  <div className="w-5 h-5 rounded-full bg-[#2e7d32] text-white flex items-center justify-center text-[11px]">
-                    🌾
+                  <div className="w-5 h-5 rounded-full bg-[#2e7d32] text-white flex items-center justify-center">
+                    <Wheat className="w-3.5 h-3.5" />
                   </div>
                   <div className="text-left hidden md:block">
                     <span className="block text-white text-[11px] font-bold leading-tight truncate max-w-[120px]">
@@ -203,7 +314,6 @@ export default function Navbar() {
                   <ChevronDown className="w-3.5 h-3.5 text-emerald-300" />
                 </button>
               ) : (
-                /* Not Logged In: "Sign In" Dropdown Pill */
                 <button
                   type="button"
                   onClick={() => setAuthDropdownOpen(!authDropdownOpen)}
@@ -217,18 +327,15 @@ export default function Navbar() {
 
               {/* Dropdown Menu */}
               {authDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-100 py-2 z-[10000] animate-in fade-in zoom-in-95 duration-100">
+                <div className="absolute right-0 mt-2 w-64 bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-100 py-2 z-[10000]">
                   {officer ? (
-                    /* Field Officer Menu */
                     <>
                       <div className="px-4 py-2.5 border-b border-gray-100 bg-[#f8faf7]">
                         <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#d4af37] uppercase tracking-wider font-mono">
                           <ShieldCheck className="w-3.5 h-3.5 text-[#2e7d32]" />
-                          <span>Field Officer Session</span>
+                          <span>Authenticated Officer</span>
                         </div>
-                        <div className="font-bold text-xs text-gray-900 mt-0.5">
-                          {officer.full_name}
-                        </div>
+                        <div className="font-bold text-xs text-gray-900 mt-0.5">{officer.full_name}</div>
                         <div className="text-[10px] text-gray-500 font-mono">
                           {officer.role} ({officer.badge_number})
                         </div>
@@ -241,7 +348,7 @@ export default function Navbar() {
                           className="flex items-center gap-2 px-4 py-2 hover:bg-slate-50 font-medium text-gray-700"
                         >
                           <Award className="w-4 h-4 text-[#d4af37]" />
-                          <span>Officer Dashboard</span>
+                          <span>Officer Console</span>
                         </Link>
                         <Link
                           href="/claims"
@@ -281,19 +388,14 @@ export default function Navbar() {
                       </div>
                     </>
                   ) : farmer ? (
-                    /* Farmer Menu */
                     <>
                       <div className="px-4 py-2.5 border-b border-gray-100 bg-[#f8faf7]">
                         <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#2e7d32] uppercase tracking-wider font-mono">
                           <Wheat className="w-3.5 h-3.5" />
-                          <span>Farmer Session</span>
+                          <span>Authenticated Policyholder</span>
                         </div>
-                        <div className="font-bold text-xs text-gray-900 mt-0.5">
-                          {farmer.full_name}
-                        </div>
-                        <div className="text-[10px] text-gray-500 font-mono">
-                          {farmer.farmer_code}
-                        </div>
+                        <div className="font-bold text-xs text-gray-900 mt-0.5">{farmer.full_name}</div>
+                        <div className="text-[10px] text-gray-500 font-mono">{farmer.farmer_code}</div>
                       </div>
 
                       <div className="py-1 text-xs">
@@ -343,7 +445,6 @@ export default function Navbar() {
                       </div>
                     </>
                   ) : (
-                    /* Guest: Separate Logins */
                     <>
                       <div className="px-4 py-2 border-b border-gray-100 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                         Choose Login Portal
@@ -355,7 +456,7 @@ export default function Navbar() {
                           onClick={() => setAuthDropdownOpen(false)}
                           className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-emerald-50 transition-colors group"
                         >
-                          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#2e7d32] flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
+                          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#2e7d32] flex items-center justify-center shrink-0 mt-0.5">
                             <Wheat className="w-4 h-4" />
                           </div>
                           <div>
@@ -373,7 +474,7 @@ export default function Navbar() {
                           onClick={() => setAuthDropdownOpen(false)}
                           className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-amber-50 transition-colors group"
                         >
-                          <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
+                          <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 mt-0.5">
                             <ShieldCheck className="w-4 h-4" />
                           </div>
                           <div>
@@ -405,7 +506,7 @@ export default function Navbar() {
             {/* Mobile Toggle Button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="xl:hidden p-2 rounded-lg text-emerald-100 hover:text-white hover:bg-[#254d3c]"
+              className="lg:hidden p-2 rounded-lg text-emerald-100 hover:text-white hover:bg-[#254d3c]"
               aria-label="Toggle Navigation Menu"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -416,8 +517,7 @@ export default function Navbar() {
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="xl:hidden bg-[#12291f] border-b border-[#2a4d3d] px-4 pt-3 pb-6 space-y-3">
-          {/* Mobile Role Buttons */}
+        <div className="lg:hidden bg-[#12291f] border-b border-[#2a4d3d] px-4 pt-3 pb-6 space-y-3">
           <div className="grid grid-cols-2 gap-2 pb-2 border-b border-[#2a4d3d]">
             <Link
               href="/farmer/login"
@@ -438,7 +538,7 @@ export default function Navbar() {
           </div>
 
           <div className="space-y-1">
-            {navLinks.map((link) => {
+            {[...primaryLinks, ...aiStudioLinks].map((link) => {
               const Icon = link.icon;
               const isActive = pathname === link.href;
               return (

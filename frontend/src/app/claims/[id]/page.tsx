@@ -10,8 +10,15 @@ import {
   Claim,
   getClaimNumber,
   getLogicalClaimTitle,
+  ApiAuthError,
 } from "@/lib/api";
-import { getStoredOfficer } from "@/lib/auth";
+import { getStoredOfficer, getActiveSession } from "@/lib/auth";
+import AuthRequiredGate from "@/components/ui/AuthRequiredGate";
+import {
+  calculateClaimIndemnity,
+  getClaimRiskFlags,
+  formatCurrencyINR,
+} from "@/lib/claimMetrics";
 import MapView from "@/components/MapView";
 import ImageComparisonSlider from "@/components/ImageComparisonSlider";
 import DamageTrendChart from "@/components/DamageTrendChart";
@@ -35,6 +42,9 @@ import {
   Eye,
   ExternalLink,
   TrendingUp,
+  IndianRupee,
+  History,
+  Lock,
 } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 
@@ -46,16 +56,20 @@ export default function ClaimDetailWorkspace() {
   const [claim, setClaim] = useState<Claim | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<{ status: number; message: string } | null>(null);
+  const [activeRole, setActiveRole] = useState<"farmer" | "officer" | null>(null);
 
   // Verification Form State
   const [officerSession, setOfficerSession] = useState<any>(null);
-  const [officerName, setOfficerName] = useState<string>("Adjuster J. Smith (#409)");
+  const [officerName, setOfficerName] = useState<string>("");
   const [decision, setDecision] = useState<"approved" | "rejected" | "needs_more_evidence">("approved");
   const [notes, setNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
 
   useEffect(() => {
+    const session = getActiveSession();
+    setActiveRole(session.role);
     const activeOfficer = getStoredOfficer();
     if (activeOfficer) {
       setOfficerSession(activeOfficer);
@@ -75,11 +89,16 @@ export default function ClaimDetailWorkspace() {
   async function fetchClaimDetails() {
     setLoading(true);
     setError(null);
+    setAuthError(null);
     try {
       const data = await getClaim(claimId);
       setClaim(data);
     } catch (err: any) {
-      setError(err.message || "Failed to load claim details.");
+      if (err instanceof ApiAuthError) {
+        setAuthError({ status: err.status, message: err.message });
+      } else {
+        setError(err.message || "Failed to load claim details.");
+      }
     } finally {
       setLoading(false);
     }
@@ -138,6 +157,17 @@ export default function ClaimDetailWorkspace() {
     return <LoadingState message={`Loading Claim Assessment Data #${claimId}...`} />;
   }
 
+  if (authError) {
+    return (
+      <AuthRequiredGate
+        requiredRole="any"
+        currentRole={activeRole}
+        title={authError.status === 403 ? "Access Restricted to Claim Owner or Officer" : "Sign In Required"}
+        message={authError.message}
+      />
+    );
+  }
+
   if (error || !claim) {
     return (
       <ErrorState
@@ -149,6 +179,9 @@ export default function ClaimDetailWorkspace() {
 
   const { ai_evidence, officer_verification } = claim;
   const scoreData = ai_evidence.evidence_score || { total_score: 85, max_score: 100, breakdown: {} as any };
+  const indemnity = calculateClaimIndemnity(claim);
+  const riskFlags = getClaimRiskFlags(claim);
+  const auditHistory = ai_evidence.audit_history || [];
 
   // Field damage images list
   const fieldImages = ai_evidence.damage_analysis?.individual_results || ai_evidence.damage_analysis?.individual_predictions || ai_evidence.field_images || [];
@@ -241,6 +274,43 @@ export default function ClaimDetailWorkspace() {
         </div>
       </div>
 
+      {/* Automated Risk & Fraud Triage Alerts */}
+      {riskFlags.length > 0 && (
+        <div className="p-4 bg-red-50/90 border border-red-200 rounded-xl space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-red-900 uppercase tracking-wider flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-red-600" />
+              Automated Risk &amp; Fraud Triage Flags ({riskFlags.length})
+            </span>
+            <span className="text-[10px] font-mono text-red-700 font-semibold">
+              Manual Adjuster Verification Required
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {riskFlags.map((flag) => (
+              <div
+                key={flag.code}
+                className="p-2.5 bg-white rounded-lg border border-red-200/80 text-xs flex items-start gap-2"
+              >
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                    flag.severity === "high"
+                      ? "bg-red-100 text-red-800"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {flag.severity}
+                </span>
+                <div>
+                  <div className="font-bold text-gray-900">{flag.label}</div>
+                  <div className="text-[11px] text-gray-600">{flag.detail}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 1. Policyholder & Farm Overview + 100-Pt Evidence Engine */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Policyholder Details */}
@@ -296,6 +366,29 @@ export default function ClaimDetailWorkspace() {
             <div className="pt-2 flex justify-between">
               <span className="text-gray-500">Registered Coordinates:</span>
               <span className="font-mono text-gray-700">{farmLat.toFixed(4)}° N, {farmLng.toFixed(4)}° E</span>
+            </div>
+          </div>
+
+          {/* Financial Indemnity & Underwriting Estimate */}
+          <div className="mt-4 p-3.5 rounded-xl bg-[#f8faf7] border border-emerald-200/80 space-y-2 text-xs">
+            <div className="flex items-center justify-between font-bold text-[#1a382b]">
+              <span className="flex items-center gap-1.5">
+                <IndianRupee className="w-3.5 h-3.5 text-[#2e7d32]" />
+                Indemnity Estimate
+              </span>
+              <span className="font-mono text-sm text-[#2e7d32]">
+                {formatCurrencyINR(indemnity.estimated_payout)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] text-gray-600 pt-1 border-t border-gray-200/70">
+              <span>Sum Insured ({indemnity.area_acres} ac):</span>
+              <span className="text-right font-mono font-semibold text-gray-800">
+                {formatCurrencyINR(indemnity.total_sum_insured)}
+              </span>
+              <span>Deductible Threshold:</span>
+              <span className="text-right font-mono">
+                {indemnity.deductible_threshold_pct}% ({indemnity.eligible_for_payout ? "Eligible" : "Below Min"})
+              </span>
             </div>
           </div>
         </div>
@@ -655,6 +748,14 @@ export default function ClaimDetailWorkspace() {
           )}
         </div>
 
+        {/* Camera Angle & Soil Exposure Accuracy Notice */}
+        <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <span>
+            <strong>Angle &amp; Soil Disclaimer:</strong> Residual U-Net performs best at a <strong>30°–45° oblique canopy angle</strong> with ≥ 75% wheat foliage coverage. Steep downward angles exposing bare brown/red soil can misclassify soil pixels as damaged wheat—always verify the red overlay mask against bare soil before approving.
+          </span>
+        </div>
+
         {/* Damage Image Selector Tabs */}
         {fieldImages.length > 0 ? (
           <div className="space-y-6">
@@ -839,157 +940,233 @@ export default function ClaimDetailWorkspace() {
         )}
       </div>
 
-      {/* 5. Officer Verification Action Workspace */}
+      {/* 5. Officer Verification Action Workspace OR Farmer Status View */}
       <div className="card-agri p-6 space-y-6 border-2 border-[#2e7d32]">
         <div className="flex items-center gap-3 border-b border-gray-100 pb-3">
           <ShieldCheck className="w-6 h-6 text-[#2e7d32]" />
           <div>
-            <h2 className="text-base font-bold text-[#1a382b]">Insurance Adjuster Verification Console</h2>
+            <h2 className="text-base font-bold text-[#1a382b]">
+              {officerSession ? "Insurance Adjuster Verification Console" : "Official Claim Status & Adjuster Determination"}
+            </h2>
             <p className="text-xs text-gray-500">
-              Execute final determination on {getLogicalClaimTitle(claim)} ({getClaimNumber(claim)}). All decisions are permanently recorded into official audit history.
+              {officerSession
+                ? `Execute final determination on ${getLogicalClaimTitle(claim)} (${getClaimNumber(claim)}). All decisions are permanently recorded into official audit history.`
+                : `Live verification status for ${getLogicalClaimTitle(claim)} (${getClaimNumber(claim)}). Only authorized Field Officers may update determinations.`}
             </p>
           </div>
         </div>
 
         {officerSession ? (
-          <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-xl flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-[#d4af37] text-[#12291f] font-bold flex items-center justify-center font-mono text-xs">
-                🛡️
+          <>
+            <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-xl flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-[#d4af37] text-[#12291f] font-bold flex items-center justify-center font-mono text-xs">
+                  🛡️
+                </div>
+                <div>
+                  <span className="font-bold text-amber-950">Logged in Field Officer:</span>{" "}
+                  <span className="font-semibold text-gray-800">{officerSession.full_name}</span>{" "}
+                  <span className="font-mono text-amber-800 font-bold">({officerSession.badge_number})</span>{" "}
+                  <span className="text-gray-500">• {officerSession.role}</span>
+                </div>
               </div>
-              <div>
-                <span className="font-bold text-amber-950">Logged in Field Officer:</span>{" "}
-                <span className="font-semibold text-gray-800">{officerSession.full_name}</span>{" "}
-                <span className="font-mono text-amber-800 font-bold">({officerSession.badge_number})</span>{" "}
-                <span className="text-gray-500">• {officerSession.role}</span>
-              </div>
+              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded text-[10px] uppercase tracking-wider">
+                Verified Session
+              </span>
             </div>
-            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded text-[10px] uppercase tracking-wider">
-              Verified Session
-            </span>
-          </div>
+
+            {submitSuccess && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[#2e7d32] text-xs flex items-center gap-2 font-bold">
+                <CheckCircle className="w-5 h-5 shrink-0" />
+                {submitSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleVerifySubmit} className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
+                    Authorized Adjuster Name &amp; ID *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={officerName}
+                    onChange={(e) => setOfficerName(e.target.value)}
+                    className="input-agri font-mono"
+                    placeholder="e.g. Officer Jane Doe (#409)"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
+                    Select Action Determination *
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDecision("approved")}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                        decision === "approved"
+                          ? "bg-[#2e7d32] border-[#2e7d32] text-white shadow-sm"
+                          : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                      }`}
+                    >
+                      <CheckCircle className="w-3.5 h-3.5" /> APPROVE
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDecision("rejected")}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                        decision === "rejected"
+                          ? "bg-red-700 border-red-700 text-white shadow-sm"
+                          : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                      }`}
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> REJECT
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDecision("needs_more_evidence")}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                        decision === "needs_more_evidence"
+                          ? "bg-amber-600 border-amber-600 text-white shadow-sm"
+                          : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                      }`}
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" /> REQUEST MORE
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
+                  Mandatory Officer Review Rationale / Field Audit Findings *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Detail the justification for this verification choice, cross-referencing AI evidence scores and physical inspector findings..."
+                  className="input-agri resize-none"
+                ></textarea>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-gray-100">
+                <p className="text-xs text-gray-500 font-mono">
+                  Current Status:{" "}
+                  <strong className="text-[#2e7d32] uppercase">{officer_verification.final_decision}</strong>
+                </p>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-agri-primary px-6 py-3 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                      Recording Decision...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-4 h-4 text-[#d4af37]" /> Save Verification Determination
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </>
         ) : (
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 text-slate-600">
-              <Info className="w-4 h-4 text-slate-400" />
-              <span>Are you an authorized field adjuster? Sign in to attach your verified officer badge.</span>
-            </div>
-            <Link
-              href="/officer/login"
-              className="text-xs font-bold text-[#1a382b] hover:text-[#2e7d32] underline"
-            >
-              Field Officer Login →
-            </Link>
-          </div>
-        )}
-
-        {submitSuccess && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[#2e7d32] text-xs flex items-center gap-2 font-bold">
-            <CheckCircle className="w-5 h-5 shrink-0" />
-            {submitSuccess}
-          </div>
-        )}
-
-        <form onSubmit={handleVerifySubmit} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Officer Name */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
-                Authorized Adjuster Name &amp; ID *
-              </label>
-              <input
-                type="text"
-                required
-                value={officerName}
-                onChange={(e) => setOfficerName(e.target.value)}
-                className="input-agri font-mono"
-                placeholder="e.g. Officer Jane Doe (#409)"
-              />
-            </div>
-
-            {/* Decision Choice */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
-                Select Action Determination *
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDecision("approved")}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                    decision === "approved"
-                      ? "bg-[#2e7d32] border-[#2e7d32] text-white shadow-sm"
-                      : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+          <div className="p-5 bg-[#f8faf7] border border-gray-200 rounded-xl space-y-3 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-gray-700 uppercase tracking-wider">Current Determination:</span>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                    officer_verification.final_decision === "approved"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : officer_verification.final_decision === "rejected"
+                      ? "bg-red-100 text-red-800"
+                      : officer_verification.final_decision === "needs_more_evidence"
+                      ? "bg-amber-100 text-amber-900"
+                      : "bg-blue-100 text-blue-800"
                   }`}
                 >
-                  <CheckCircle className="w-3.5 h-3.5" /> APPROVE
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDecision("rejected")}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                    decision === "rejected"
-                      ? "bg-red-700 border-red-700 text-white shadow-sm"
-                      : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
-                  }`}
-                >
-                  <XCircle className="w-3.5 h-3.5" /> REJECT
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDecision("needs_more_evidence")}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                    decision === "needs_more_evidence"
-                      ? "bg-amber-600 border-amber-600 text-white shadow-sm"
-                      : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
-                  }`}
-                >
-                  <HelpCircle className="w-3.5 h-3.5" /> REQUEST MORE
-                </button>
+                  {officer_verification.final_decision.replace(/_/g, " ")}
+                </span>
               </div>
+              {officer_verification.verified_at && (
+                <span className="font-mono text-[11px] text-gray-500">
+                  Reviewed {new Date(officer_verification.verified_at).toLocaleString()}
+                </span>
+              )}
+            </div>
+
+            {officer_verification.officer_name && (
+              <div className="text-gray-700">
+                <strong>Reviewing Officer:</strong> {officer_verification.officer_name}
+              </div>
+            )}
+
+            <div className="p-3 bg-white rounded-lg border border-gray-200 text-gray-700">
+              <strong className="block text-[11px] text-gray-500 uppercase mb-1">Adjuster Notes:</strong>
+              {officer_verification.notes || "Your claim is queued for field officer review. You will see official adjuster findings here once reviewed."}
+            </div>
+
+            <div className="pt-2 flex items-center justify-between text-[11px] text-gray-500">
+              <span className="flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-amber-700" />
+                Only authorized Field Officers can submit verification decisions.
+              </span>
+              <Link href="/officer/login" className="font-bold text-[#1a382b] hover:underline">
+                Field Officer Login →
+              </Link>
             </div>
           </div>
+        )}
 
-          {/* Mandatory Notes */}
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-gray-700 uppercase tracking-wider block">
-              Mandatory Officer Review Rationale / Field Audit Findings *
-            </label>
-            <textarea
-              required
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Detail the justification for this verification choice, cross-referencing AI evidence scores and physical inspector findings..."
-              className="input-agri resize-none"
-            ></textarea>
+        {/* Immutable Audit Trail */}
+        {auditHistory.length > 0 && (
+          <div className="pt-6 border-t border-gray-100 space-y-3">
+            <h3 className="text-xs font-bold text-[#1a382b] uppercase tracking-wider flex items-center gap-1.5">
+              <History className="w-4 h-4 text-[#2e7d32]" />
+              Immutable Claim Audit Trail ({auditHistory.length})
+            </h3>
+            <div className="space-y-2">
+              {auditHistory.map((entry: any, idx: number) => (
+                <div
+                  key={idx}
+                  className="p-3 rounded-xl bg-[#f8faf7] border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-[#1a382b]">{entry.action}</span>
+                      <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-[10px] font-mono uppercase">
+                        {entry.decision?.replace(/_/g, " ")}
+                      </span>
+                      {entry.auth_verified && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                          JWT Verified
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      By <strong>{entry.actor}</strong> ({entry.role})
+                      {entry.notes ? ` — "${entry.notes}"` : ""}
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-mono text-gray-400 shrink-0">
+                    {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-gray-100">
-            <p className="text-xs text-gray-500 font-mono">
-              Current Status:{" "}
-              <strong className="text-[#2e7d32] uppercase">{officer_verification.final_decision}</strong>
-            </p>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn-agri-primary px-6 py-3 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {submitting ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  Recording Decision...
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-4 h-4 text-[#d4af37]" /> Save Verification Determination
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+        )}
       </div>
     </div>
   );

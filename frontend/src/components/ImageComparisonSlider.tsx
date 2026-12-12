@@ -94,24 +94,19 @@ export default function ImageComparisonSlider({
         {activeTab === "side_by_side" && (
           <div className="relative w-full h-full select-none overflow-hidden">
             {/* Background Image: Original */}
-            <img src={originalUrl} alt="Original" className="absolute top-0 left-0 w-full h-full object-contain pointer-events-none" />
-            
-            {/* Foreground Image: Overlay with clip */}
-            <div
-              className="absolute top-0 left-0 h-full overflow-hidden pointer-events-none"
-              style={{ width: `${sliderPos}%` }}
-            >
-              <img
-                src={finalOverlayUrl}
-                alt="Overlay"
-                className="absolute top-0 left-0 max-w-none h-full object-contain"
-                style={{ width: "100%" }}
-              />
-            </div>
+            <img src={originalUrl} alt="Original" className="absolute inset-0 w-full h-full object-contain pointer-events-none" />
+
+            {/* Foreground Image: Overlay clipped cleanly to slider position */}
+            <img
+              src={finalOverlayUrl}
+              alt="Overlay"
+              className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
+            />
 
             {/* Slider Handle Divider */}
             <div
-              className="absolute top-0 bottom-0 w-1 bg-[#d4af37] cursor-ew-resize shadow-2xl z-20 flex items-center justify-center"
+              className="absolute top-0 bottom-0 w-0.5 bg-[#d4af37] cursor-ew-resize shadow-2xl z-20 flex items-center justify-center"
               style={{ left: `${sliderPos}%` }}
             >
               <div className="w-7 h-7 rounded-full bg-[#d4af37] text-[#1a382b] flex items-center justify-center text-xs font-bold shadow-lg">

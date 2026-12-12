@@ -66,7 +66,7 @@ export default function FarmerRegisterPage() {
       };
 
       const res = await registerFarmer(payload);
-      setStoredFarmer(res.farmer);
+      setStoredFarmer(res.farmer, res.access_token);
       router.push("/farmer/dashboard");
     } catch (err: any) {
       setError(err.message || "Farmer registration failed. Please try again.");
@@ -80,8 +80,8 @@ export default function FarmerRegisterPage() {
       <div className="max-w-xl w-full space-y-6">
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#1a382b] text-[#d4af37] shadow-lg border border-[#2d5241] mb-2">
-            <UserPlus className="w-7 h-7" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl overflow-hidden shadow-lg border border-emerald-900/15 mb-2">
+            <img src="/logo-light.png" alt="Agri-Vision" className="w-full h-full object-cover" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a382b] font-mono tracking-tight">
             Register New Farmer Profile

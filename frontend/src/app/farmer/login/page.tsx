@@ -14,8 +14,7 @@ import {
   AlertCircle,
   Briefcase,
   Wheat,
-  Sparkles,
-  CheckCircle2,
+  KeyRound,
 } from "lucide-react";
 
 export default function FarmerLoginPage() {
@@ -37,7 +36,7 @@ export default function FarmerLoginPage() {
 
     try {
       const res = await loginFarmer({ identifier: identifier.trim(), password });
-      setStoredFarmer(res.farmer);
+      setStoredFarmer(res.farmer, res.access_token);
       router.push("/farmer/dashboard");
     } catch (err: any) {
       setError(err.message || "Invalid mobile number / Farmer ID or password.");
@@ -46,7 +45,7 @@ export default function FarmerLoginPage() {
     }
   };
 
-  const handleQuickDemo = (demoPhone: string, demoPass: string) => {
+  const handleQuickFill = (demoPhone: string, demoPass: string) => {
     setIdentifier(demoPhone);
     setPassword(demoPass);
     setError(null);
@@ -72,8 +71,8 @@ export default function FarmerLoginPage() {
 
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#1a382b] text-[#d4af37] shadow-lg border border-[#2d5241] mb-1">
-            <UserCheck className="w-7 h-7" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl overflow-hidden shadow-lg border border-emerald-900/15 mb-1">
+            <img src="/logo-light.png" alt="Agri-Vision" className="w-full h-full object-cover" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1a382b] font-mono tracking-tight">
             Farmer Portal Login
@@ -125,32 +124,22 @@ export default function FarmerLoginPage() {
               </div>
             </div>
 
-            {/* Quick Demo Pre-Fill */}
-            <div className="p-3 bg-emerald-50/70 border border-emerald-200/60 rounded-xl space-y-2">
+            {/* Default Policyholder Quick Login */}
+            <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-xl space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-emerald-900 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-[#d4af37]" /> Demo Farmer Accounts
+                <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[#2e7d32]" /> Default Farmer Access
                 </span>
                 <span className="text-[10px] text-emerald-700 font-medium">Click to fill</span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemo("9990754892", "farmer123")}
-                  className="py-1.5 px-2 bg-white hover:bg-emerald-100/70 border border-emerald-200 rounded-lg text-[11px] font-medium text-emerald-900 text-left transition-colors cursor-pointer truncate"
-                  title="Test Farmer (Ludhiana)"
-                >
-                  🌾 Test Farmer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickDemo("9880093065", "farmer123")}
-                  className="py-1.5 px-2 bg-white hover:bg-emerald-100/70 border border-emerald-200 rounded-lg text-[11px] font-medium text-emerald-900 text-left transition-colors cursor-pointer truncate"
-                  title="Farm Owner (Amritsar)"
-                >
-                  🌾 Farm Owner
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleQuickFill("9585121999", "1234")}
+                className="w-full py-2 px-3 bg-white hover:bg-emerald-100/70 border border-emerald-200 rounded-lg text-[11px] font-medium text-emerald-950 text-left transition-colors flex items-center justify-between cursor-pointer"
+              >
+                <span className="font-semibold">🌾 Velmurugan (FARMER-2026-685616)</span>
+                <span className="text-[10px] font-mono text-emerald-700">9585121999 / 1234</span>
+              </button>
             </div>
 
             <button

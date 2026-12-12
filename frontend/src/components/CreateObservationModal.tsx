@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Farm, createObservation } from "@/lib/api";
+import ImageCaptureGuidelines from "@/components/ui/ImageCaptureGuidelines";
 import {
   Upload,
   Camera,
@@ -313,6 +314,8 @@ export default function CreateObservationModal({
             <h4 className="text-sm font-bold text-[#1a382b] flex items-center gap-2">
               <Camera className="w-4 h-4 text-[#2e7d32]" /> 5 Observation Zones (10 Images Total)
             </h4>
+
+            <ImageCaptureGuidelines variant="both" compact />
 
             <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
               {[1, 2, 3, 4, 5].map((zNum) => {

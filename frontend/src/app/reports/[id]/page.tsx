@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { getClaim, Claim, getClaimNumber, getLogicalClaimTitle } from "@/lib/api";
+import { getClaim, Claim, getClaimNumber, getLogicalClaimTitle, ApiAuthError } from "@/lib/api";
+import AuthRequiredGate from "@/components/ui/AuthRequiredGate";
 import {
   Printer,
   Shield,
@@ -34,6 +35,7 @@ export default function PrintableAssessmentReport() {
   const [claim, setClaim] = useState<Claim | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!claimId) return;
@@ -45,7 +47,11 @@ export default function PrintableAssessmentReport() {
       const res = await getClaim(claimId);
       setClaim(res);
     } catch (err: any) {
-      setError(err.message || "Failed to load report data.");
+      if (err instanceof ApiAuthError) {
+        setAuthError(err.message);
+      } else {
+        setError(err.message || "Failed to load report data.");
+      }
     } finally {
       setLoading(false);
     }
@@ -53,6 +59,10 @@ export default function PrintableAssessmentReport() {
 
   if (loading) {
     return <LoadingState message={`Generating Official Assessment Report #${claimId}...`} />;
+  }
+
+  if (authError) {
+    return <AuthRequiredGate requiredRole="any" message={authError} />;
   }
 
   if (error || !claim) {
@@ -137,21 +147,21 @@ export default function PrintableAssessmentReport() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-[#1a382b] pb-6 gap-4">
           <div className="flex items-center gap-4">
             <img
-              src="/logo-circle.png"
-              alt="Agri-Vision Logo"
-              className="h-16 w-16 object-contain shrink-0 rounded-full border border-slate-200 shadow-sm"
+              src="/logo-light.png"
+              alt="AgriVision Logo"
+              className="h-16 w-16 object-cover shrink-0 rounded-2xl border border-slate-200 shadow-sm"
             />
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-2xl font-extrabold font-mono text-[#1a382b] tracking-wider uppercase">
-                  AGRI<span className="text-[#d4af37]">_VISION</span>
+                <span className="text-2xl font-extrabold text-[#1a382b] tracking-tight">
+                  Agri<span className="text-[#e69512]">Vision</span>
                 </span>
               </div>
-              <p className="text-xs font-semibold text-[#2e7d32] tracking-wide uppercase font-mono">
-                AI Crop Analytics &amp; Insurance Verification Platform
+              <p className="text-xs font-semibold text-[#2e7d32] tracking-[0.14em] uppercase">
+                Crop Image Analytics
               </p>
-              <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                Government &amp; Institutional Indemnity Audit Standard
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Institutional Crop Insurance Verification &amp; Indemnity Audit Standard
               </p>
             </div>
           </div>
@@ -429,7 +439,7 @@ export default function PrintableAssessmentReport() {
             <span>CONFIDENTIAL &amp; PROPRIETARY • AGRI-VISION CROP INSURANCE ANALYTICS</span>
           </div>
           <p>
-            AI outputs are generated for decision-support purposes under human-in-the-loop governance.
+            AI outputs are generated for decision-support purposes under human-in-the-loop governance. Field damage segmentation requires 30°–45° canopy framing (≥75% crop coverage); exposed bare soil may affect automated damage ratios and requires visual adjuster verification.
           </p>
           <p className="text-[9px] text-slate-400">
             Verification Hash: sha256:{claim.claim_id.replace(/-/g, "")}9a8b7c6d5e4f
