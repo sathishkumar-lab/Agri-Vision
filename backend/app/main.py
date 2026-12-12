@@ -1,4 +1,7 @@
+import csv
 import io
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -11,13 +14,14 @@ load_dotenv(dotenv_path=ENV_PATH)
 from PIL import Image
 
 from fastapi import (
+    Depends,
     FastAPI,
     File,
     Form,
     HTTPException,
     UploadFile,
 )
-
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel, Field, WithJsonSchema
@@ -32,8 +36,10 @@ from app.services.damage_segmentation import (
 
 from app.services.claim_repository import (
     DatabaseUnavailableError,
+    claim_belongs_to_farmer,
     get_claim,
     list_claims,
+    list_claims_for_user,
     save_claim_evidence,
     save_officer_verification,
     calculate_evidence_score,
@@ -46,6 +52,13 @@ from app.utils.image_processing import (
 
 from app.utils.prediction_aggregation import (
     aggregate_predictions,
+)
+
+from app.utils.security import (
+    create_access_token,
+    extract_optional_user,
+    require_authenticated_user,
+    require_officer_user,
 )
 
 from app.services.farmer_repository import (
@@ -100,12 +113,19 @@ app = FastAPI(
     version="1.0.0",
 )
 
+_default_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+_env_origins = [
+    origin.strip()
+    for origin in os.getenv("AGRI_VISION_CORS_ORIGINS", os.getenv("CORS_ORIGINS", "")).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=list(dict.fromkeys(_default_origins + _env_origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -261,14 +281,39 @@ def home() -> dict:
 # ============================================================
 
 @app.get("/health")
+@app.get("/api/health")
 def health_check() -> dict:
-    """
-    Return a simple backend health response.
-    """
+    """Return operational telemetry including database mode and loaded AI models."""
+    from app.services.claim_repository import _connect as _pg_connect
+
+    db_mode = "json_fallback"
+    try:
+        with _pg_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        db_mode = "postgresql"
+    except Exception:
+        db_mode = "json_fallback"
+
+    seg_model_path = Path(__file__).resolve().parents[2] / "ml" / "damage_segmentation" / "models" / "production" / "best.keras"
+    cls_model_path = Path(__file__).resolve().parents[2] / "models" / "final_wheat_inference_model.keras"
 
     return {
         "status": "healthy",
         "service": "Agri-Vision API",
+        "version": "1.0.0",
+        "persistence_mode": db_mode,
+        "models": {
+            "disease_classifier": {
+                "name": "MobileNetV2",
+                "ready": cls_model_path.exists(),
+            },
+            "damage_segmenter": {
+                "name": "Residual U-Net",
+                "ready": seg_model_path.exists(),
+            },
+        },
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -560,8 +605,15 @@ def api_register_farmer(req: FarmerRegistrationRequest) -> dict:
     """Register a new farmer account with hashed password and unique farmer_code."""
     try:
         farmer = register_farmer(req.dict())
+        token = create_access_token(
+            subject=farmer["id"],
+            role="farmer",
+            extra={"farmer_code": farmer["farmer_code"], "full_name": farmer["full_name"]},
+        )
         return {
             "message": "Farmer registered successfully.",
+            "access_token": token,
+            "token_type": "bearer",
             "farmer": farmer
         }
     except ValueError as err:
@@ -577,8 +629,15 @@ def api_login_farmer(req: FarmerLoginRequest) -> dict:
     farmer = authenticate_farmer(req.identifier, req.password)
     if not farmer:
         raise HTTPException(status_code=401, detail="Invalid mobile number/Farmer ID or password.")
+    token = create_access_token(
+        subject=farmer["id"],
+        role="farmer",
+        extra={"farmer_code": farmer["farmer_code"], "full_name": farmer["full_name"]},
+    )
     return {
         "message": "Login successful.",
+        "access_token": token,
+        "token_type": "bearer",
         "farmer": farmer
     }
 
@@ -622,8 +681,19 @@ def api_login_officer(req: OfficerLoginRequest) -> dict:
     officer = authenticate_officer(req.identifier, req.password)
     if not officer:
         raise HTTPException(status_code=401, detail="Invalid Officer ID / Badge Number or password.")
+    token = create_access_token(
+        subject=officer["id"],
+        role="officer",
+        extra={
+            "officer_code": officer["officer_code"],
+            "badge_number": officer["badge_number"],
+            "full_name": officer["full_name"],
+        },
+    )
     return {
         "message": "Field Officer login successful.",
+        "access_token": token,
+        "token_type": "bearer",
         "officer": officer
     }
 
@@ -657,8 +727,19 @@ def api_register_officer(req: OfficerRegistrationRequest) -> dict:
     """Register a new authorized field officer profile."""
     try:
         officer = register_officer(req.dict())
+        token = create_access_token(
+            subject=officer["id"],
+            role="officer",
+            extra={
+                "officer_code": officer["officer_code"],
+                "badge_number": officer["badge_number"],
+                "full_name": officer["full_name"],
+            },
+        )
         return {
             "message": "Field Officer registered successfully.",
+            "access_token": token,
+            "token_type": "bearer",
             "officer": officer
         }
     except Exception as err:
@@ -735,16 +816,28 @@ class ClaimSubmissionRequest(BaseModel):
 
 @app.post("/api/claims", summary="Create and Submit New Crop Claim")
 @app.post("/claims", summary="Create and Submit New Crop Claim")
-async def create_claim(claim: ClaimSubmissionRequest) -> dict:
+async def create_claim(
+    claim: ClaimSubmissionRequest,
+    current_user: dict[str, Any] | None = Depends(extract_optional_user),
+) -> dict:
     """Submit a complete AI-analyzed crop claim for verification."""
     claim_dict = claim.dict()
-    
+
+    # Bind authenticated farmer identity so farmers cannot submit claims under another farmer's ID
+    if current_user and current_user.get("role") == "farmer":
+        claim_dict["db_farmer_id"] = current_user.get("sub")
+        if current_user.get("farmer_code"):
+            claim_dict["farmer_code"] = current_user["farmer_code"]
+            claim_dict["farmer_id"] = current_user["farmer_code"]
+
     # Enrich with linked farmer and farm profiles if provided
-    target_farmer_code = claim.farmer_code or claim.db_farmer_id
+    target_farmer_code = claim_dict.get("farmer_code") or claim_dict.get("db_farmer_id")
     if target_farmer_code:
         farmer_profile = get_farmer_by_code(target_farmer_code) or get_farmer_by_mobile(target_farmer_code)
         if farmer_profile:
-            claim_dict["farmer_profile"] = farmer_profile
+            claim_dict["farmer_profile"] = {
+                k: v for k, v in farmer_profile.items() if k != "password_hash"
+            }
             claim_dict["db_farmer_id"] = farmer_profile["id"]
             claim_dict["farmer_code"] = farmer_profile["farmer_code"]
 
@@ -798,36 +891,119 @@ async def create_claim(claim: ClaimSubmissionRequest) -> dict:
     }
 
 
-@app.get("/api/claims", summary="List All Claims")
-@app.get("/claims", summary="List All Claims")
-def get_all_claims() -> dict:
-    """Return all submitted crop claims for dashboard listing."""
-    claims_list = list_claims()
+@app.get("/api/claims", summary="List Claims (Role-Scoped)")
+@app.get("/claims", summary="List Claims (Role-Scoped)")
+def get_all_claims(
+    current_user: dict[str, Any] = Depends(require_authenticated_user),
+) -> dict:
+    """Return all claims for Field Officers, or only the authenticated Farmer's claims."""
+    claims_list = list_claims_for_user(current_user)
     return {
         "total_claims": len(claims_list),
-        "claims": claims_list
+        "role": current_user.get("role"),
+        "claims": claims_list,
     }
 
 
-@app.get("/api/claims/{claim_id}", summary="Get Claim by ID")
-@app.get("/claims/{claim_id}", summary="Get Claim by ID")
-def get_single_claim(claim_id: str) -> dict:
-    """Return detailed claim record by claim_id."""
+@app.get("/api/claims/export/csv", summary="Export Claims Audit CSV (Officer Only)")
+@app.get("/claims/export/csv", summary="Export Claims Audit CSV (Officer Only)")
+def export_claims_csv(
+    officer_user: dict[str, Any] = Depends(require_officer_user),
+) -> StreamingResponse:
+    """Download an underwriting & adjuster audit CSV report (Field Officer access only)."""
+    claims_list = list_claims()
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "Claim Code",
+        "Claim Title",
+        "Created At",
+        "Farmer Name",
+        "Farmer Code",
+        "Farm Name",
+        "Crop Variety",
+        "Area (Acres)",
+        "Predicted Disease",
+        "Disease Confidence (%)",
+        "Crop Damage (%)",
+        "Evidence Score (/100)",
+        "Geofence Distance (km)",
+        "Estimated Payout (INR)",
+        "Risk Flags",
+        "Status",
+        "Verified By",
+        "Verified At",
+    ])
+    for c in claims_list:
+        ev = c.get("ai_evidence") or {}
+        rev = c.get("officer_verification") or {}
+        dis = ev.get("disease_analysis") or {}
+        dmg = ev.get("damage_analysis") or {}
+        loc = ev.get("location_evidence") or {}
+        indemnity = ev.get("indemnity_estimate") or {}
+        flags = ", ".join(f.get("label", f.get("code", "")) for f in (ev.get("risk_flags") or [])) or "None"
+        writer.writerow([
+            ev.get("claim_code", c.get("claim_id")),
+            ev.get("claim_title", ""),
+            c.get("created_at", ""),
+            ev.get("farmer_name", ""),
+            ev.get("farmer_code", ev.get("farmer_id", "")),
+            ev.get("farm_name", ""),
+            ev.get("crop_variety", ""),
+            indemnity.get("area_acres", ""),
+            dis.get("final_prediction") or dis.get("aggregated_disease") or dis.get("top_prediction") or "Healthy",
+            dis.get("overall_confidence", ""),
+            dmg.get("overall_damage_percentage") or dmg.get("mean_damage_percentage") or dmg.get("visible_damage_percentage") or 0,
+            (ev.get("evidence_score") or {}).get("total_score", ""),
+            loc.get("distance_km", ""),
+            indemnity.get("estimated_payout", 0),
+            flags,
+            rev.get("final_decision", "pending_review"),
+            rev.get("officer_name", ""),
+            rev.get("verified_at", ""),
+        ])
+    buffer.seek(0)
+    filename = f"agri_vision_claims_audit_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"
+    return StreamingResponse(
+        iter([buffer.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/claims/{claim_id}", summary="Get Claim by ID (Role-Scoped)")
+@app.get("/claims/{claim_id}", summary="Get Claim by ID (Role-Scoped)")
+def get_single_claim(
+    claim_id: str,
+    current_user: dict[str, Any] = Depends(require_authenticated_user),
+) -> dict:
+    """Return detailed claim record; Farmers can only inspect their own claims."""
     claim = get_claim(claim_id)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found.")
+    if current_user.get("role") != "officer" and not claim_belongs_to_farmer(claim, current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Policyholders can only view their own crop claims.",
+        )
     return claim
 
 
 @app.post("/api/claims/{claim_id}/verify", summary="Verify Claim (Officer Review)")
 @app.post("/claims/{claim_id}/verify", summary="Verify Claim (Officer Review)")
-def verify_claim(claim_id: str, request: OfficerVerificationRequest) -> dict:
-    """Record an authorized officer's final verification decision."""
+def verify_claim(
+    claim_id: str,
+    request: OfficerVerificationRequest,
+    officer_user: dict[str, Any] = Depends(require_officer_user),
+) -> dict:
+    """Record an authorized officer's final verification decision (requires Officer Bearer token)."""
+    verified_name = request.officer_name.strip() or f"{officer_user.get('full_name', 'Officer')} ({officer_user.get('badge_number', '')})"
     success = save_officer_verification(
         claim_id=claim_id,
-        officer_name=request.officer_name,
+        officer_name=verified_name,
         final_decision=request.final_decision,
-        notes=request.notes
+        notes=request.notes,
+        auth_verified=True,
     )
     if not success:
         raise HTTPException(status_code=404, detail="Claim not found or could not be updated.")
@@ -841,8 +1017,10 @@ def verify_claim(claim_id: str, request: OfficerVerificationRequest) -> dict:
 
 
 @app.post("/api/admin/clear-all-data", summary="Clear All Database Data")
-def clear_all_data() -> dict:
-    """Clear all JSON store files and truncate PostgreSQL database tables for fresh manual data entry."""
+def clear_all_data(
+    officer_user: dict[str, Any] = Depends(require_officer_user),
+) -> dict:
+    """Clear all JSON store files and truncate PostgreSQL database tables (requires Officer auth)."""
     import os
     from pathlib import Path
     data_dir = Path(__file__).resolve().parents[1] / "data"
@@ -1200,6 +1378,7 @@ async def predict_damage_endpoint(
             "damage_percentage": round(damage_result["damage_percentage"], 4),
             "visible_damage_percentage": round(damage_result["damage_percentage"], 4),
             "class_distribution": damage_result["class_distribution"],
+            "capture_quality": damage_result["capture_quality"],
             "mask_url": mask_url,
             "overlay_url": overlay_url,
         },
@@ -1310,6 +1489,7 @@ async def predict_multiple_damage(
                 "total_crop_pixels": damage_result["total_crop_pixels"],
                 "total_image_pixels": damage_result["total_pixels"],
                 "class_distribution": damage_result["class_distribution"],
+                "capture_quality": damage_result["capture_quality"],
                 "mask_url": mask_url,
                 "overlay_url": overlay_url,
             }
@@ -1317,6 +1497,8 @@ async def predict_multiple_damage(
 
     total_healthy = sum(r["healthy_wheat_pixel_count"] for r in individual_results)
     total_damaged = sum(r["damaged_wheat_pixel_count"] for r in individual_results)
+    total_bg = sum(r["background_pixel_count"] for r in individual_results)
+    total_img_px = sum(r["total_image_pixels"] for r in individual_results)
     total_crop = total_healthy + total_damaged
 
     overall_crop_weighted_damage = (
@@ -1325,6 +1507,9 @@ async def predict_multiple_damage(
     mean_damage_percentage = (
         sum(r["damage_percentage"] for r in individual_results) / len(individual_results)
     )
+    avg_bg_pct = (100.0 * total_bg / total_img_px) if total_img_px > 0 else 0.0
+    avg_crop_cov = round(max(0.0, 100.0 - avg_bg_pct), 2)
+    high_bg_batch = avg_bg_pct > 40.0
 
     return {
         "message": (
@@ -1342,9 +1527,21 @@ async def predict_multiple_damage(
             "total_healthy_crop_pixels": total_healthy,
             "total_damaged_crop_pixels": total_damaged,
             "total_crop_pixels": total_crop,
+            "total_image_pixels": total_img_px,
             "overall_damage_percentage": round(overall_crop_weighted_damage, 4),
             "overall_crop_weighted_damage_percentage": round(overall_crop_weighted_damage, 4),
             "mean_damage_percentage": round(mean_damage_percentage, 4),
+            "capture_quality": {
+                "background_percentage": round(avg_bg_pct, 2),
+                "crop_coverage_percentage": avg_crop_cov,
+                "framing_status": "warning" if high_bg_batch else "optimal",
+                "warning": (
+                    f"High bare soil / background exposure ({avg_bg_pct:.1f}% across batch). Exposed soil or sky can inflate damage %. "
+                    "Capture at a 30°–45° oblique canopy angle with ≥75% wheat foliage filling the frame."
+                    if high_bg_batch
+                    else None
+                ),
+            },
             "aggregation_method": (
                 "Crop-pixel weighted damage percentage across submitted field images "
                 "(sum(damaged_crop_pixels) / sum(total_crop_pixels) * 100)"

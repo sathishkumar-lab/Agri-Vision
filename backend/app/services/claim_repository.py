@@ -358,6 +358,11 @@ def _enrich_claim_metadata(claim: dict[str, Any]) -> dict[str, Any]:
         return claim
     cid = claim.get("claim_id", "")
 
+    # 0. Strip sensitive credentials from embedded profiles
+    farmer_prof = ev.get("farmer_profile")
+    if isinstance(farmer_prof, dict) and "password_hash" in farmer_prof:
+        farmer_prof.pop("password_hash", None)
+
     # 1. Real-world institutional code & title
     if not ev.get("claim_code"):
         ev["claim_code"] = generate_claim_code(ev, cid)
@@ -395,7 +400,158 @@ def _enrich_claim_metadata(claim: dict[str, Any]) -> dict[str, Any]:
     # 3. Synchronize / Recalculate 100-Point Evidence Engine Audit
     ev["evidence_score"] = calculate_evidence_score(ev)
 
+    # 4. Calculate Financial Indemnity Exposure & Risk Flags
+    ev["indemnity_estimate"] = calculate_indemnity_estimate(ev)
+    ev["risk_flags"] = compute_risk_flags(ev)
+
+    # 5. Ensure Audit History baseline exists
+    if not isinstance(ev.get("audit_history"), list) or not ev["audit_history"]:
+        ev["audit_history"] = [
+            {
+                "timestamp": claim.get("created_at") or ev.get("created_at"),
+                "actor": ev.get("farmer_name") or "Policyholder",
+                "role": "farmer",
+                "action": "CLAIM_SUBMITTED",
+                "decision": "pending_review",
+                "notes": "Multi-modal crop damage dossier submitted for AI & adjuster review.",
+                "auth_verified": bool(ev.get("db_farmer_id")),
+            }
+        ]
+        rev = claim.get("officer_verification") or {}
+        if rev.get("final_decision") and rev.get("final_decision") != "pending_review":
+            ev["audit_history"].append(
+                {
+                    "timestamp": rev.get("verified_at") or claim.get("created_at"),
+                    "actor": rev.get("officer_name") or "Insurance Adjuster",
+                    "role": "officer",
+                    "action": "OFFICER_VERIFICATION",
+                    "decision": rev.get("final_decision"),
+                    "notes": rev.get("notes") or "",
+                    "auth_verified": True,
+                }
+            )
+
     return claim
+
+
+def calculate_indemnity_estimate(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Estimate insured exposure and crop-loss payout using farm acreage and AI damage ratio."""
+    farm_profile = evidence.get("farm_profile") or {}
+    try:
+        area_acres = float(farm_profile.get("area_acres") or evidence.get("area_acres") or 4.0)
+    except (TypeError, ValueError):
+        area_acres = 4.0
+
+    sum_insured_per_acre = 24000.0  # Standard INR wheat crop coverage benchmark per acre
+    total_sum_insured = round(area_acres * sum_insured_per_acre, 2)
+
+    dmg = evidence.get("damage_analysis") or {}
+    try:
+        damage_pct = float(
+            dmg.get("overall_damage_percentage")
+            or dmg.get("mean_damage_percentage")
+            or dmg.get("visible_damage_percentage")
+            or 0.0
+        )
+    except (TypeError, ValueError):
+        damage_pct = 0.0
+
+    damage_pct = max(0.0, min(100.0, damage_pct))
+    deductible_threshold_pct = 10.0
+    eligible = damage_pct >= deductible_threshold_pct
+    estimated_payout = round(total_sum_insured * (damage_pct / 100.0), 2) if eligible else 0.0
+
+    return {
+        "currency": "INR",
+        "area_acres": round(area_acres, 2),
+        "sum_insured_per_acre": sum_insured_per_acre,
+        "total_sum_insured": total_sum_insured,
+        "damage_percentage": round(damage_pct, 2),
+        "deductible_threshold_pct": deductible_threshold_pct,
+        "eligible_for_payout": eligible,
+        "estimated_payout": estimated_payout,
+    }
+
+
+def compute_risk_flags(evidence: dict[str, Any]) -> list[dict[str, str]]:
+    """Evaluate fraud, geofence, and evidence integrity flags for adjuster triage."""
+    flags: list[dict[str, str]] = []
+    loc = evidence.get("location_evidence") or {}
+    dist = loc.get("distance_km")
+
+    if dist is None:
+        flags.append({
+            "code": "GPS_UNAVAILABLE",
+            "severity": "medium",
+            "label": "GPS Unverified",
+            "detail": "Claim coordinates could not be cross-checked against farm plot.",
+        })
+    elif float(dist) > 2.0:
+        flags.append({
+            "code": "GEOFENCE_MISMATCH",
+            "severity": "high",
+            "label": f"Geofence Alert ({float(dist):.2f} km)",
+            "detail": "Photo capture location exceeds the 2.0 km farm boundary threshold.",
+        })
+
+    exif = evidence.get("exif_metadata") or {}
+    if not exif.get("has_gps") and not loc.get("gps_captured"):
+        flags.append({
+            "code": "EXIF_GPS_MISSING",
+            "severity": "medium",
+            "label": "EXIF GPS Missing",
+            "detail": "Uploaded photos did not contain embedded camera GPS metadata.",
+        })
+
+    dmg = evidence.get("damage_analysis") or {}
+    damage_pct = float(
+        dmg.get("overall_damage_percentage")
+        or dmg.get("mean_damage_percentage")
+        or dmg.get("visible_damage_percentage")
+        or 0.0
+    )
+    if damage_pct >= 25.0:
+        flags.append({
+            "code": "HIGH_SEVERITY_LOSS",
+            "severity": "high",
+            "label": f"High Loss ({damage_pct:.1f}%)",
+            "detail": "Severe crop damage exceeds 25% threshold; field audit recommended.",
+        })
+
+    score = int((evidence.get("evidence_score") or {}).get("total_score", 0))
+    if score < 70:
+        flags.append({
+            "code": "LOW_EVIDENCE_SCORE",
+            "severity": "medium",
+            "label": f"Low Evidence ({score}/100)",
+            "detail": "Evidence score is below the 70-point standard verification benchmark.",
+        })
+
+    # Check if uploaded field images have excessive bare soil / background (>40%)
+    bg_pct = None
+    cap_quality = dmg.get("capture_quality")
+    if isinstance(cap_quality, dict) and cap_quality.get("background_percentage") is not None:
+        bg_pct = float(cap_quality["background_percentage"])
+    else:
+        indiv = dmg.get("individual_results") or dmg.get("individual_predictions") or []
+        if indiv:
+            tot_bg = sum(float(item.get("background_pixel_count") or 0) for item in indiv)
+            tot_px = sum(float(item.get("total_image_pixels") or 0) for item in indiv)
+            if tot_px > 0:
+                bg_pct = (100.0 * tot_bg) / tot_px
+
+    if bg_pct is not None and bg_pct > 40.0:
+        flags.append({
+            "code": "HIGH_SOIL_BACKGROUND",
+            "severity": "medium",
+            "label": f"High Soil/Bg ({bg_pct:.0f}%)",
+            "detail": (
+                f"Field photos contain {bg_pct:.1f}% non-crop background/soil. "
+                "Exposed reddish/brown soil can inflate Residual U-Net damage estimates; inspect overlay visually."
+            ),
+        })
+
+    return flags
 
 
 # ============================================================
@@ -409,15 +565,34 @@ def save_claim_evidence(evidence: dict[str, Any]) -> str:
     evidence["claim_id"] = claim_id
     evidence["created_at"] = created_at.isoformat()
 
+    # Strip sensitive password_hash before saving
+    if isinstance(evidence.get("farmer_profile"), dict):
+        evidence["farmer_profile"] = {
+            k: v for k, v in evidence["farmer_profile"].items() if k != "password_hash"
+        }
+
     # Assign logical claim_code and claim_title
     if not evidence.get("claim_code"):
         evidence["claim_code"] = generate_claim_code(evidence, claim_id)
     if not evidence.get("claim_title"):
         evidence["claim_title"] = generate_claim_title(evidence)
 
-    # Calculate evidence score
+    # Calculate evidence score, indemnity estimate, risk flags, and initial audit entry
     evidence_score = calculate_evidence_score(evidence)
     evidence["evidence_score"] = evidence_score
+    evidence["indemnity_estimate"] = calculate_indemnity_estimate(evidence)
+    evidence["risk_flags"] = compute_risk_flags(evidence)
+    evidence["audit_history"] = [
+        {
+            "timestamp": created_at.isoformat(),
+            "actor": evidence.get("farmer_name") or "Policyholder",
+            "role": "farmer",
+            "action": "CLAIM_SUBMITTED",
+            "decision": "pending_review",
+            "notes": "Multi-modal crop damage dossier submitted for AI & adjuster review.",
+            "auth_verified": bool(evidence.get("db_farmer_id")),
+        }
+    ]
 
     # Try PostgreSQL first if available
     if _has_postgres():
@@ -584,14 +759,59 @@ def list_claims() -> list[dict[str, Any]]:
     return claims
 
 
+def claim_belongs_to_farmer(claim: dict[str, Any], user: dict[str, Any]) -> bool:
+    """Return True if a claim record belongs to the authenticated farmer."""
+    if not claim or not isinstance(claim, dict) or not user:
+        return False
+    ev = claim.get("ai_evidence") or {}
+    user_id = str(user.get("sub") or "")
+    farmer_code = str(user.get("farmer_code") or "")
+
+    candidates = {
+        str(ev.get("db_farmer_id") or ""),
+        str(ev.get("farmer_code") or ""),
+        str(ev.get("farmer_id") or ""),
+        str((ev.get("farmer_profile") or {}).get("id") or ""),
+        str((ev.get("farmer_profile") or {}).get("farmer_code") or ""),
+    }
+    candidates.discard("")
+
+    if user_id and user_id in candidates:
+        return True
+    if farmer_code and farmer_code in candidates:
+        return True
+    return False
+
+
+def list_claims_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return all claims for Field Officers, or only owned claims for Farmers."""
+    all_claims = list_claims()
+    if user.get("role") == "officer":
+        return all_claims
+    if user.get("role") == "farmer":
+        return [c for c in all_claims if claim_belongs_to_farmer(c, user)]
+    return []
+
+
 def save_officer_verification(
     claim_id: str,
     officer_name: str,
     final_decision: str,
     notes: str | None,
+    auth_verified: bool = False,
 ) -> bool:
-    """Store an officer's final decision without changing AI evidence."""
+    """Store an officer's final decision and append an immutable audit-history record."""
     verified_at = datetime.now(timezone.utc)
+    audit_entry = {
+        "timestamp": verified_at.isoformat(),
+        "actor": officer_name,
+        "role": "officer",
+        "action": "OFFICER_VERIFICATION",
+        "decision": final_decision,
+        "notes": notes or "",
+        "auth_verified": auth_verified,
+    }
+
     if _has_postgres():
         try:
             UUID(claim_id)
@@ -599,16 +819,44 @@ def save_officer_verification(
             with _connect() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        """
-                        UPDATE crop_claim_analysis
-                        SET officer_name = %s,
-                            officer_decision = %s,
-                            officer_notes = %s,
-                            verified_at = %s
-                        WHERE claim_id = %s
-                        """,
-                        (officer_name, final_decision, notes, verified_at, claim_id),
+                        "SELECT ai_evidence FROM crop_claim_analysis WHERE claim_id = %s",
+                        (claim_id,),
                     )
+                    row = cursor.fetchone()
+                    updated_evidence = None
+                    if row and isinstance(row[0], dict):
+                        updated_evidence = dict(row[0])
+                        history = updated_evidence.get("audit_history")
+                        if not isinstance(history, list):
+                            history = []
+                        history.append(audit_entry)
+                        updated_evidence["audit_history"] = history
+
+                    if updated_evidence is not None:
+                        cursor.execute(
+                            """
+                            UPDATE crop_claim_analysis
+                            SET officer_name = %s,
+                                officer_decision = %s,
+                                officer_notes = %s,
+                                verified_at = %s,
+                                ai_evidence = %s::jsonb
+                            WHERE claim_id = %s
+                            """,
+                            (officer_name, final_decision, notes, verified_at, json.dumps(updated_evidence), claim_id),
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            UPDATE crop_claim_analysis
+                            SET officer_name = %s,
+                                officer_decision = %s,
+                                officer_notes = %s,
+                                verified_at = %s
+                            WHERE claim_id = %s
+                            """,
+                            (officer_name, final_decision, notes, verified_at, claim_id),
+                        )
                     updated = cursor.rowcount == 1
                 connection.commit()
             if updated:
@@ -619,6 +867,13 @@ def save_officer_verification(
     # Fallback to JSON store
     store = _read_json_store()
     if claim_id in store:
+        ev = store[claim_id].get("ai_evidence")
+        if isinstance(ev, dict):
+            history = ev.get("audit_history")
+            if not isinstance(history, list):
+                history = []
+            history.append(audit_entry)
+            ev["audit_history"] = history
         store[claim_id]["officer_verification"] = {
             "officer_name": officer_name,
             "final_decision": final_decision,

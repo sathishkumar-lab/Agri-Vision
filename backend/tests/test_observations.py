@@ -223,8 +223,18 @@ class TestObservationModule(unittest.TestCase):
         self.assertEqual(resp_claim.status_code, 200)
         claim_id = resp_claim.json()["claim_id"]
 
-        # Retrieve claim and verify historical observations attached
-        resp_get = client.get(f"/api/claims/{claim_id}")
+        # Log in as Farmer A to retrieve own claim and verify historical observations attached
+        login_resp = client.post("/api/farmers/login", json={
+            "identifier": self.farmer_a["farmer_code"],
+            "password": "Password123",
+        })
+        self.assertEqual(login_resp.status_code, 200)
+        token = login_resp.json()["access_token"]
+
+        resp_get = client.get(
+            f"/api/claims/{claim_id}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
         self.assertEqual(resp_get.status_code, 200)
         claim_data = resp_get.json()
 
@@ -232,6 +242,21 @@ class TestObservationModule(unittest.TestCase):
         self.assertIn("historical_observations", ev)
         hist = ev["historical_observations"]
         self.assertGreaterEqual(hist["total_observations"], 2)
+
+        # Verify RBAC isolation: unauthenticated gets 401, Farmer B gets 403
+        unauth_get = client.get(f"/api/claims/{claim_id}")
+        self.assertEqual(unauth_get.status_code, 401)
+
+        login_b = client.post("/api/farmers/login", json={
+            "identifier": self.farmer_b["farmer_code"],
+            "password": "Password123",
+        })
+        token_b = login_b.json()["access_token"]
+        forbid_get = client.get(
+            f"/api/claims/{claim_id}",
+            headers={"Authorization": f"Bearer {token_b}"},
+        )
+        self.assertEqual(forbid_get.status_code, 403)
 
 
 if __name__ == "__main__":

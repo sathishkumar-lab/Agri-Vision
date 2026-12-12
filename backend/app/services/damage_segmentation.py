@@ -65,6 +65,21 @@ def predict_damage(image_path: str, output_name: str | None = None):
         }
     }
 
+    bg_pct = class_distribution["background"]["percentage"]
+    crop_cov_pct = round(max(0.0, 100.0 - bg_pct), 2)
+    high_bg = bg_pct > 40.0
+    capture_quality = {
+        "background_percentage": round(bg_pct, 2),
+        "crop_coverage_percentage": crop_cov_pct,
+        "framing_status": "warning" if high_bg else "optimal",
+        "warning": (
+            f"High bare soil / background exposure ({bg_pct:.1f}%). Exposed soil or sky can inflate damage readings. "
+            "Retake at a 30°–45° oblique canopy angle with ≥75% wheat foliage filling the frame."
+            if high_bg
+            else None
+        ),
+    }
+
     return {
         **counts,
         "damaged_pixels": counts["damaged_crop_pixels"],
@@ -75,6 +90,7 @@ def predict_damage(image_path: str, output_name: str | None = None):
         "mask_filename": mask_name, "overlay_filename": overlay_name,
         "mask_path": str(MASK_DIR / mask_name), "overlay_path": str(OVERLAY_DIR / overlay_name),
         "class_distribution": class_distribution,
+        "capture_quality": capture_quality,
         "mask": mask,
     }
 
