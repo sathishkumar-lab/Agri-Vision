@@ -393,7 +393,7 @@ export default function PrintableAssessmentReport() {
               <div>
                 <span className="text-slate-500 text-[11px] block">Reviewing Adjuster:</span>
                 <strong className="text-[#1a382b] text-sm">
-                  {officer_verification.officer_name || "Adjuster J. Smith (#409)"}
+                  {officer_verification.officer_name || "Adjuster S. Karthikeyan (#409)"}
                 </strong>
               </div>
               <div>
@@ -424,7 +424,9 @@ export default function PrintableAssessmentReport() {
               </div>
               <div className="text-right">
                 <div className="h-8 border-b border-slate-400 w-48 mb-1 flex items-end justify-center">
-                  <span className="font-serif italic text-sm text-[#1a382b]">J. Smith (#409)</span>
+                  <span className="font-serif italic text-sm text-[#1a382b]">
+                    {officer_verification.officer_name || "S. Karthikeyan (#409)"}
+                  </span>
                 </div>
                 <p className="text-[10px] text-slate-500 font-mono uppercase">Authorized Adjuster Signature</p>
               </div>

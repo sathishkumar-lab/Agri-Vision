@@ -99,7 +99,7 @@ export default function OfficerLoginPage() {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. OFFICER-409, #409, or j.smith@agri-vision.gov"
+                  placeholder="e.g. OFFICER-409, #409, or karthikeyan.s@agri-vision.gov"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full px-4 py-3 bg-[#f8faf7] border border-gray-300 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#d4af37] focus:border-transparent transition-all font-mono"
@@ -137,7 +137,7 @@ export default function OfficerLoginPage() {
                   onClick={() => handleQuickFill("OFFICER-409", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
-                  <span className="font-semibold">🛡️ Adjuster J. Smith (#409)</span>
+                  <span className="font-semibold">🛡️ Adjuster S. Karthikeyan (#409)</span>
                   <span className="text-[10px] font-mono text-amber-800">OFFICER-409 / officer123</span>
                 </button>
                 <button
@@ -145,7 +145,7 @@ export default function OfficerLoginPage() {
                   onClick={() => handleQuickFill("#108", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
-                  <span className="font-semibold">🔬 Dr. Priya Sharma (#108)</span>
+                  <span className="font-semibold">🔬 Dr. K. Anitha (#108)</span>
                   <span className="text-[10px] font-mono text-amber-800">#108 / officer123</span>
                 </button>
                 <button
@@ -153,7 +153,7 @@ export default function OfficerLoginPage() {
                   onClick={() => handleQuickFill("#722", "officer123")}
                   className="py-1.5 px-2.5 bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-950 text-left transition-colors flex items-center justify-between cursor-pointer"
                 >
-                  <span className="font-semibold">📋 Inspector R. Kumar (#722)</span>
+                  <span className="font-semibold">📋 Inspector M. Aravindhan (#722)</span>
                   <span className="text-[10px] font-mono text-amber-800">#722 / officer123</span>
                 </button>
               </div>

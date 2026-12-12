@@ -994,7 +994,7 @@ export default function ClaimDetailWorkspace() {
                     value={officerName}
                     onChange={(e) => setOfficerName(e.target.value)}
                     className="input-agri font-mono"
-                    placeholder="e.g. Officer Jane Doe (#409)"
+                    placeholder="e.g. Adjuster S. Karthikeyan (#409)"
                   />
                 </div>
 
